@@ -1,0 +1,104 @@
+name: Build Linux DEB Package
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install system packaging & Qt/OpenCV runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            dpkg-dev \
+            python3-pip \
+            python3-venv \
+            libgl1 \
+            libglib2.0-0 \
+            libxcb-cursor0 \
+            libxcb-xinerama0 \
+            libxkbcommon-x11-0
+
+      - name: Prepare DEB packaging directory
+        run: |
+          PKG_NAME="manga-studio"
+          PKG_VERSION="0.1.0"
+          PKG_ROOT="$HOME/deb_build/${PKG_NAME}_${PKG_VERSION}_amd64"
+
+          mkdir -p "$PKG_ROOT/DEBIAN"
+          mkdir -p "$PKG_ROOT/opt/$PKG_NAME"
+          mkdir -p "$PKG_ROOT/usr/local/bin"
+          mkdir -p "$PKG_ROOT/usr/share/applications"
+
+          # نسخ ملفات المشروع إلى /opt/manga-studio
+          cp main.py "$PKG_ROOT/opt/$PKG_NAME/"
+          [ -f inpainter.py ] && cp inpainter.py "$PKG_ROOT/opt/$PKG_NAME/"
+          [ -f ai_translator.py ] && cp ai_translator.py "$PKG_ROOT/opt/$PKG_NAME/"
+          [ -f requirements.txt ] && cp requirements.txt "$PKG_ROOT/opt/$PKG_NAME/"
+
+          # إنشاء ملف تحكم الحزمة DEBIAN/control
+          cat << 'EOF' > "$PKG_ROOT/DEBIAN/control"
+Package: manga-studio
+Version: 0.1.0
+Section: graphics
+Priority: optional
+Architecture: amd64
+Depends: python3 (>= 3.10), python3-pip, python3-venv, libgl1, libglib2.0-0, libxcb-cursor0, libxcb-xinerama0, libxkbcommon-x11-0
+Maintainer: Developer <dev@example.com>
+Description: Manga & Manhwa Translation and Editing Studio (PySide6)
+ Desktop utility to browse manga folders, select text with a brush,
+ translate, inpaint backgrounds, blur regions, edit text overlays,
+ and export batch results on Linux.
+EOF
+
+          # إنشاء سكربت التشغيل /usr/local/bin/manga-studio
+          cat << 'EOF' > "$PKG_ROOT/usr/local/bin/manga-studio"
+#!/usr/bin/env bash
+set -e
+
+APP_DIR="/opt/manga-studio"
+VENV_DIR="$HOME/.local/share/manga-studio-venv"
+
+if [ ! -x "$VENV_DIR/bin/python" ]; then
+    echo "Preparing isolated Python environment for manga-studio..."
+    python3 -m venv "$VENV_DIR"
+    "$VENV_DIR/bin/pip" install --upgrade pip
+    "$VENV_DIR/bin/pip" install PySide6 opencv-python numpy Pillow
+fi
+
+cd "$APP_DIR"
+exec "$VENV_DIR/bin/python" "$APP_DIR/main.py" "$@"
+EOF
+          chmod 755 "$PKG_ROOT/usr/local/bin/manga-studio"
+
+          # إنشاء اختصار في قائمة التطبيقات
+          cat << 'EOF' > "$PKG_ROOT/usr/share/applications/manga-studio.desktop"
+[Desktop Entry]
+Type=Application
+Name=Manga Studio
+Comment=محرر ومترجم صفحات المانجا والمانهوا
+Exec=/usr/local/bin/manga-studio
+Terminal=false
+Categories=Graphics;Viewer;
+EOF
+
+          mkdir -p "$HOME/output"
+          dpkg-deb --build --root-owner-group "$PKG_ROOT" "$HOME/output/${PKG_NAME}_${PKG_VERSION}_amd64.deb"
+          ls -lh "$HOME/output/"
+
+      - name: Upload DEB package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: manga-studio-linux-deb-ubuntu22
+          path: ~/output/*.deb
